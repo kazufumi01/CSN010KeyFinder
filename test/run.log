@@ -1,0 +1,5 @@
+[1] vectors: ALL OK (16 samples x top3)
+  miss sample 2 got G want C
+[2] level (shift 0): worst RMS -18.0365 dBFS (limit -18), worst peak -7.39174 dBFS (limit -6) -> OK
+[3] audio detection: exact 60/64, of the misses relative-key confusions 0
+[4] tour length 55.3696 s, gain 0.0585962 dB, stages 6

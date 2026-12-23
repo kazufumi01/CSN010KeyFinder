@@ -1,0 +1,1 @@
+jpk-lab-core 0.1.23 から JpkFlat.h JpkTokens.h ScalingEditor.h DemoLevel.h を個別コピー。ここで直接編集しないこと。

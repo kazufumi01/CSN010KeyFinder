@@ -1,0 +1,15 @@
+{
+  "_comment": "Claude Code 用 Stop フック（0トークン command 型）。使用量上限を消費せず、制限到達時でも変更があれば HANDOFF.md の直近スナップショットを自動更新する。",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/handoff.sh --if-changed --quiet"
+          }
+        ]
+      }
+    ]
+  }
+}
