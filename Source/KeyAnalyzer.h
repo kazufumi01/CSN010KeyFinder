@@ -48,7 +48,7 @@ public:
 private:
     void clearAll()
     {
-        acc.fill (0.0f); accBass.fill (0.0f); accSum = 0.0f;
+        acc.fill (0.0f); accBass.fill (0.0f); tail.fill (0.0f); accSum = 0.0f; cand = -1; pend = -1; latched = -1; pendValid = false;
         for (auto& c : chroma) c = 0.0f;
         for (auto& c : bass) c = 0.0f;
         for (auto& r : roll) r = 0.0f;
@@ -85,12 +85,19 @@ private:
         {
             for (int i = 0; i < 12; ++i) { acc[(size_t) i] = acc[(size_t) i] * decay + f[(size_t) i] / sum; accBass[(size_t) i] = accBass[(size_t) i] * decay + (bsum > 0 ? b[(size_t) i] / bsum : 0.0f); }
             ++frames;
-            {   // strongest pitch class after taking away the 3rd harmonic of the note a fifth below (C's 3rd partial would otherwise read as G)
+            {   // the last note: the latest sounding frame (averaging over several frames was tried and was worse: 56/64), minus the 3rd harmonic of the note a fifth below, then the strongest class
+                for (int i = 0; i < 12; ++i) tail[(size_t) i] = tail[(size_t) i] * 0.0f + 1.0f * f[(size_t) i] / sum;
                 float best = -1.0f; int bi = 0;
-                for (int i = 0; i < 12; ++i) { const float g = f[(size_t) i] - 0.3f * f[(size_t) ((i + 5) % 12)]; if (g > best) { best = g; bi = i; } }
-                lastPc = bi; }
+                for (int i = 0; i < 12; ++i) { const float g = tail[(size_t) i] - 0.3f * tail[(size_t) ((i + 5) % 12)]; if (g > best) { best = g; bi = i; } }
+                cand = bi; if (latched < 0) lastPc = bi;
+                if (levelDb.load() > -40.0f) { pend = bi; pendValid = true; } }
         }
-        else for (int i = 0; i < 12; ++i) { acc[(size_t) i] *= decay; accBass[(size_t) i] *= decay; }
+        else
+        {
+            for (int i = 0; i < 12; ++i) { acc[(size_t) i] *= decay; accBass[(size_t) i] *= decay; }
+            // a pause = the end of a phrase: the last note before it is the "last note" (held until the next phrase ends)
+            if (pendValid && levelDb.load() < -55.0f) { latched = pend; lastPc = pend; pendValid = false; }
+        }
         accSum = 0.0f; float am = 0.0f, bm = 0.0f;
         for (int i = 0; i < 12; ++i) { accSum += acc[(size_t) i]; am = std::max (am, acc[(size_t) i]); bm = std::max (bm, accBass[(size_t) i]); }
         for (int i = 0; i < 12; ++i) { chroma[(size_t) i] = am > 0 ? acc[(size_t) i] / am : 0.0f; bass[(size_t) i] = bm > 0 ? accBass[(size_t) i] / bm : 0.0f; }
@@ -102,7 +109,8 @@ private:
     int wp = 0, sinceHop = 0;
     double sampleRate = 48000.0, hopEnergy = 0.0;
     float decay = 0.99f, accSum = 0.0f;
-    std::array<float, 12> acc {}, accBass {};
+    int cand = -1, pend = -1, latched = -1; bool pendValid = false;
+    std::array<float, 12> acc {}, accBass {}, tail {};
     std::array<std::atomic<float>, 12> chroma {}, bass {};
     std::array<std::atomic<float>, (size_t) kFrames * 12> roll {};
     std::atomic<int> head { 0 }, frames { 0 }, lastPc { -1 };

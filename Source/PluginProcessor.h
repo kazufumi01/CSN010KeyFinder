@@ -36,6 +36,8 @@ public:
     juce::ValueTree uiState { "UI" };
     csn::DemoPlayer player;
     csn::KeyAnalyzer analyzer;
+    /** Mini keyboard: the editor posts MIDI note numbers, the audio thread plays them (after the analysis, so they are not measured). */
+    void playKey (int midi) { int s1, n1, s2, n2; kbFifo.prepareToWrite (1, s1, n1, s2, n2); if (n1 > 0) { kbBuf[(size_t) s1] = midi; kbFifo.finishedWrite (1); } }
 
     bool isJapanese() const { return (bool) uiState.getProperty ("ja", true); }
     void setJapanese (bool b) { uiState.setProperty ("ja", b, nullptr); }
@@ -67,6 +69,7 @@ public:
     void resetAnalysis() { analyzer.requestReset(); }
 
 private:
+    csn::Synth kbSynth; juce::AbstractFifo kbFifo { 32 }; std::array<int, 32> kbBuf {};
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     double sampleRate = 48000.0;
     std::atomic<int> ansTA { -1 };

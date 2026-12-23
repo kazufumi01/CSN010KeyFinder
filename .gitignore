@@ -2,3 +2,4 @@ build/
 test/build/
 test/shots/
 .DS_Store
+dist/

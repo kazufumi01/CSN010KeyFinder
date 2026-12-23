@@ -27,7 +27,7 @@ bool KeyFinderProcessor::isBusesLayoutSupported (const BusesLayout& l) const
 void KeyFinderProcessor::prepareToPlay (double sr, int maxBlock)
 {
     sampleRate = sr;
-    player.prepare (sr); analyzer.prepare (sr);
+    player.prepare (sr); analyzer.prepare (sr); kbSynth.prepare (sr);
     tmp.setSize (2, juce::jmax (512, maxBlock)); mono.assign ((size_t) juce::jmax (512, maxBlock), 0.0f);
     ansTA = ansTonic();
     player.post (csn::makeQuestion (juce::jlimit (0, 15, qSample()), qShift(), sr));
@@ -91,6 +91,13 @@ void KeyFinderProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     {
         for (int i = 0; i < n; ++i) mono[(size_t) i] = 0.5f * (L[i] + R[i]);
         analyzer.push (mono.data(), n);
+    }
+    {   // mini keyboard notes (not analysed)
+        int s1, n1, s2, n2; kbFifo.prepareToRead (kbFifo.getNumReady(), s1, n1, s2, n2);
+        for (int i = 0; i < n1; ++i) kbSynth.noteOn (csn::midiHz ((double) kbBuf[(size_t) (s1 + i)]), (int) (0.8 * sampleRate), 0.2f);
+        for (int i = 0; i < n2; ++i) kbSynth.noteOn (csn::midiHz ((double) kbBuf[(size_t) (s2 + i)]), (int) (0.8 * sampleRate), 0.2f);
+        kbFifo.finishedRead (n1 + n2);
+        kbSynth.render (L, R, n);
     }
 }
 

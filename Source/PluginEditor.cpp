@@ -136,6 +136,7 @@ void KeyFinderView::resized()
     auto h = hintArea.reduced (16, 14); int hy = h.getY() + 26;
     for (int i = 0; i < 6; ++i) { stepRow[i] = { h.getX(), hy, h.getWidth(), 44 }; hy += 46; }
     const int hbw = (h.getWidth() - dim::btnGap) / 2;
+    kbArea = { h.getX(), h.getBottom() - dim::btnH - 14 - 64, h.getWidth(), 64 };
     hintBtn.setBounds (h.getX(), h.getBottom() - dim::btnH, hbw, dim::btnH); autoHintBtn.setBounds (h.getX() + hbw + dim::btnGap, h.getBottom() - dim::btnH, hbw, dim::btnH);
 
     // EXPLAIN
@@ -152,10 +153,28 @@ int KeyFinderView::focusStep() const
 }
 bool KeyFinderView::stepOpen (int i) const { return proc.player.tourActive() || i < proc.hints() || proc.isRevealed(); }
 
+// mini keyboard: C4..C5 (13 keys), semitone 0..12. Black keys sit between the white ones.
+juce::Rectangle<int> KeyFinderView::kbKeyRect (int semi) const
+{
+    static const int whiteIdx[13] { 0, -1, 1, -1, 2, 3, -1, 4, -1, 5, -1, 6, 7 };
+    const int ww = kbArea.getWidth() / 8; const int bw = ww * 6 / 10;
+    if (whiteIdx[semi] >= 0) return { kbArea.getX() + whiteIdx[semi] * ww, kbArea.getY(), ww - 1, kbArea.getHeight() };
+    const int left = whiteIdx[semi - 1];
+    return { kbArea.getX() + (left + 1) * ww - bw / 2, kbArea.getY(), bw, kbArea.getHeight() * 6 / 10 };
+}
+int KeyFinderView::kbHit (juce::Point<int> p) const
+{
+    static const int blacks[5] { 1, 3, 6, 8, 10 };
+    for (int b : blacks) if (kbKeyRect (b).contains (p)) return b;
+    for (int s = 0; s <= 12; ++s) if ((s == 0 || s == 2 || s == 4 || s == 5 || s == 7 || s == 9 || s == 11 || s == 12) && kbKeyRect (s).contains (p)) return s;
+    return -1;
+}
+
 void KeyFinderView::mouseDown (const juce::MouseEvent& e)
 {
+    { const int k = kbHit (e.getPosition()); if (k >= 0) { kbDown = k; proc.playKey (60 + k); repaint(); return; } }
     for (int i = 0; i < 6; ++i)
-        if ((stepRow[i].contains (e.getPosition()) || cardR[i].contains (e.getPosition()))) { manualFocus = (manualFocus == i ? -1 : i); repaint(); return; }
+        if ((stepRow[i].contains (e.getPosition()) || cardR[i].contains (e.getPosition()))) { if (! proc.player.tourActive() && i >= proc.hints()) { proc.setHints (i + 1); manualFocus = -1; } else manualFocus = (manualFocus == i ? -1 : i); repaint(); return; }   // a click on a locked step opens the hints up to it
 }
 
 void KeyFinderView::refreshAnalysis()
@@ -215,6 +234,39 @@ juce::String KeyFinderView::stepValue (int i) const
     return "REL " + juce::String (csn::pcName (relT, false)) + (mn ? "" : "m") + "  PAR " + csn::pcName (t, false) + (mn ? "" : "m") + "  5th " + csn::pcName ((t + 7) % 12, false) + (mn ? "m" : "");
 }
 
+int KeyFinderView::judge (int& at, int& am) const
+{
+    if (! proc.isChecked() && ! proc.isRevealed()) return -2;
+    if (proc.trackSource()) { if (rank.empty()) return -2; at = rank[0].t; am = rank[0].minor ? 1 : 0; }
+    else { const auto& s = csn::samples()[(size_t) juce::jlimit (0, 15, proc.qSample())]; at = (s.tonic + proc.qShift() + 120) % 12; am = s.minor ? 1 : 0; }
+    const int t = proc.ansTonic(), md = proc.ansMode();
+    if (t < 0 || md < 0) return -1;
+    if (t == at && md == am) return 0;
+    auto relMajor = [] (int tt, int mm) { return mm == 1 ? (tt + 3) % 12 : tt; };
+    if (relMajor (t, md) == relMajor (at, am)) return 1;
+    if (t == at) return 2;
+    if ((t - at + 12) % 12 == 7 || (at - t + 12) % 12 == 7) return 3;
+    return 4;
+}
+
+void KeyFinderView::rowHighlights (bool* hi, juce::Colour* hc, juce::String* tag, bool& dimOthers, bool& droneBand) const
+{
+    dimOthers = false; droneBand = false;
+    const int foc = focusStep(); if (foc < 0 || ! stepOpen (foc) || ! sounding) return;
+    const bool tour = proc.player.tourActive(); const int t = tour ? 0 : proc.ansTonic();
+    auto mark = [&] (int pc, juce::Colour c, const juce::String& s) { pc = ((pc % 12) + 12) % 12; hi[pc] = true; hc[pc] = c; tag[pc] = s; };
+    if (foc == 0) { int b = 0; for (int p = 1; p < 12; ++p) if (hist[(size_t) p] > hist[(size_t) b]) b = p; mark (b, col::target, "HOME"); }
+    if (foc == 1) { const int e = proc.trackSource() ? bassPc : lastPc; if (e >= 0) mark (e, col::target, proc.trackSource() ? "BASS" : "LAST"); }
+    if (foc == 2 && t >= 0) { mark (t, col::target, "DRONE"); droneBand = true; }
+    if (foc == 3) { dimOthers = true; for (int p = 0; p < 12; ++p) if (usedMask & (1u << p)) mark (p, col::data, "IN"); }
+    if (foc == 4 && t >= 0) { mark (t, col::text, "1"); mark (t + 4, col::target, "M3"); mark (t + 3, col::gr, "m3"); }
+    if (foc == 5 && (proc.isChecked() || tour))
+    {
+        const int tt = t >= 0 ? t : (rank.empty() ? 0 : rank[0].t); const bool mn = tour ? false : (proc.ansMode() >= 0 ? proc.ansMode() == 1 : (! rank.empty() && rank[0].minor));
+        mark (tt, col::text, mn ? "MINOR" : "MAJOR"); mark (mn ? tt + 3 : tt + 9, col::target, "REL"); mark (tt + 7, col::data, "5th");
+    }
+}
+
 juce::String KeyFinderView::resultText() const
 {
     const int t = proc.ansTonic(), md = proc.ansMode();
@@ -233,7 +285,7 @@ juce::String KeyFinderView::resultText() const
     else if (t == at) c = tr ("同主調と取り違えています。トニックは合っています。第3音を聴き比べましょう。", "Parallel key: the tonic is right. Compare the 3rd.");
     else if ((t - at + 12) % 12 == 7 || (at - t + 12) % 12 == 7) c = tr ("属調または下属調です。違う1音が出てくるか確認しましょう。", "A fifth away: check whether the one different note appears.");
     else c = tr ("別のキーです。DRONE で長い音が溶けるキーを探しましょう。", "Another key. Use DRONE to find the key the long notes melt into.");
-    return (proc.trackSource() ? tr ("推定: ", "ESTIMATE: ") : tr ("答え: ", "ANSWER: ")) + ans + "\n" + c;
+    return c;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -248,6 +300,7 @@ void KeyFinderView::paintTop (juce::Graphics& g)
     drawTopBar (g, barArea);
     g.setColour (col::text); g.setFont (caps (13.0f, 0.12f)); g.drawText ("CSN010  KEY FINDER", barArea.withTrimmedLeft (16).withWidth (260), juce::Justification::centredLeft, false);
     g.setColour (col::sub); g.setFont (sans (11.0f).withExtraKerningFactor (0.04f)); g.drawText ("Composition Study Note", barArea.withTrimmedLeft (200).withWidth (200), juce::Justification::centredLeft, false);
+    g.setColour (col::text); g.setFont (mono (12.0f, true)); g.drawText ("v" + juce::String (JucePlugin_VersionString), barArea.withTrimmedLeft (400).withWidth (80), juce::Justification::centredLeft, false);
     // TASK row
     auto t = taskArea;
     g.setColour (col::text); g.fillRect (juce::Rectangle<int> (t.getX(), t.getY() + 4, dim::chip, dim::chip));
@@ -259,6 +312,9 @@ void KeyFinderView::paintTop (juce::Graphics& g)
     else if (proc.trackSource()) task = tr ("DAW の音のキー（トニックと長調／短調）を当てよう。", "Find the key (tonic and major / minor) of the DAW audio.");
     else task = tr ("流れているメロディのキー（トニックと長調／短調）を当てよう。", "Find the key (tonic and major / minor) of the melody.");
     g.drawText (task, t.withTrimmedLeft (dim::chip + 64), juce::Justification::centredLeft, false);
+    { int at = 0, am = 0; const int k = judge (at, am);
+      if (k >= 0) { const juce::Colour vc = k == 0 ? col::data : (k <= 3 ? col::target : col::gr); const juce::String w = k == 0 ? "CORRECT" : k == 1 ? "RELATIVE KEY" : k == 2 ? "PARALLEL KEY" : k == 3 ? "FIFTH AWAY" : "NOT QUITE";
+          auto chip = juce::Rectangle<int> (t.getRight() - (k == 0 ? 220 : 150), t.getY() + (k == 0 ? 0 : 4), k == 0 ? 220 : 150, k == 0 ? 30 : 22); g.setColour (k == 0 ? vc : vc.withAlpha (0.35f)); g.fillRect (chip); g.setColour (k == 0 ? col::hotFg : col::text); g.setFont (caps (13.0f, 0.08f)); g.drawText (w, chip, juce::Justification::centred, false); } }
 }
 
 void KeyFinderView::paintAnswer (juce::Graphics& g)
@@ -268,18 +324,38 @@ void KeyFinderView::paintAnswer (juce::Graphics& g)
     drawCaps (g, "ANSWER", a.withHeight (20), col::text, juce::Justification::centredLeft, 12.0f);
     drawCaps (g, "TONIC", { a.getX(), a.getY() + 20, a.getWidth(), 16 }, col::sub);
     drawCaps (g, "MODE", { a.getX(), majBtn.getY() - 18, a.getWidth(), 16 }, col::sub);
-    // result card: 3px left bar (data = match, red = miss)
+    // result card: verdict first (big word, colour = data match / amber near miss / red miss), then YOU vs KEY, then the comment
     auto r = resultR; g.setColour (col::raised); g.fillRect (r);
-    if (proc.isChecked() && proc.ansTonic() >= 0 && proc.ansMode() >= 0 && (! rank.empty() || ! proc.trackSource()))
+    int at = 0, am = 0; const int k = judge (at, am);
+    juce::Colour vc = col::sub; juce::String word;
+    if (k == 0) { vc = col::data; word = "CORRECT"; }
+    else if (k >= 1 && k <= 3) { vc = col::target; word = k == 1 ? "RELATIVE KEY" : k == 2 ? "PARALLEL KEY" : "FIFTH AWAY"; }
+    else if (k == 4) { vc = col::gr; word = "NOT QUITE"; }
+    auto in = r.reduced (14, 8).withTrimmedLeft (4);
+    if (k >= 0)
     {
-        int at, am;
-        if (proc.trackSource()) { at = rank[0].t; am = rank[0].minor; } else { const auto& s = csn::samples()[(size_t) juce::jlimit (0, 15, proc.qSample())]; at = (s.tonic + proc.qShift() + 120) % 12; am = s.minor; }
-        g.setColour (proc.ansTonic() == at && proc.ansMode() == am ? col::data : col::gr); g.fillRect (r.withWidth (3));
+        g.setColour (vc.withAlpha (k == 0 ? 1.0f : 0.08f)); g.fillRect (r); if (k != 0) { g.setColour (vc.withAlpha (0.7f)); g.fillRect (r.withWidth (4)); }
+        if (k == 0)
+        {   // CORRECT: the loudest thing on screen. Solid fill, big word.
+            g.setColour (vc); g.fillRect (r); g.setColour (col::hotFg);
+            g.setFont (caps (34.0f, 0.06f)); g.drawText (word, in.removeFromTop (44), juce::Justification::centredLeft, false);
+            g.setFont (mono (16.0f, true));
+            g.drawText ("YOU     " + keyText (proc.ansTonic(), proc.ansMode() == 1), in.removeFromTop (24), juce::Justification::centredLeft, false);
+            g.drawText ((proc.trackSource() ? "ESTIMATE " : "KEY     ") + keyText (at, am == 1), in.removeFromTop (24), juce::Justification::centredLeft, false);
+        }
+        else
+        {   // a miss: small and quiet; the right answer is a plain line
+            g.setFont (caps (13.0f, 0.08f)); g.drawText (word, in.removeFromTop (20), juce::Justification::centredLeft, false);
+            g.setFont (mono (12.0f)); g.setColour (col::sub);
+            g.drawText ("YOU     " + keyText (proc.ansTonic(), proc.ansMode() == 1), in.removeFromTop (18), juce::Justification::centredLeft, false);
+            g.setColour (col::text); g.drawText ((proc.trackSource() ? "ESTIMATE " : "KEY     ") + keyText (at, am == 1), in.removeFromTop (18), juce::Justification::centredLeft, false);
+        }
+        in.removeFromTop (6);
     }
     auto txt = resultText();
-    if (proc.isChecked() && ! proc.trackSource() && proc.isRevealed())
-        txt += "\n" + juce::String::fromUTF8 (csn::samples()[(size_t) juce::jlimit (0, 15, proc.qSample())].hint);
-    drawLines (g, txt, r.reduced (12, 8).withTrimmedLeft (3), sans (12.0f), col::text, 7, 1.45f);
+    if (k == -1) { g.setColour (col::text); g.setFont (mono (13.0f, true)); g.drawText ((proc.trackSource() ? "ESTIMATE " : "KEY     ") + keyText (at, am == 1), in.removeFromTop (22), juce::Justification::centredLeft, false); txt = {}; }
+    if (proc.isChecked() && ! proc.trackSource() && proc.isRevealed()) txt += (txt.isEmpty() ? "" : "\n") + juce::String::fromUTF8 (csn::samples()[(size_t) juce::jlimit (0, 15, proc.qSample())].hint);
+    drawLines (g, txt, in, sans (12.0f), k == 0 ? col::hotFg : col::text, 5, 1.45f);
 }
 
 void KeyFinderView::paintRoll (juce::Graphics& g)
@@ -291,19 +367,27 @@ void KeyFinderView::paintRoll (juce::Graphics& g)
     const int rowH = rollGrid.getHeight() / 12;
     const int F = csn::KeyAnalyzer::kFrames; const int head = proc.analyzer.rollHead();
     const float cw = (float) rollGrid.getWidth() / (float) F;
+    bool hi[12] {}; juce::Colour hc[12]; juce::String tag[12]; bool dimOthers = false, droneBand = false;
+    rowHighlights (hi, hc, tag, dimOthers, droneBand);
+    { int at = 0, am = 0; const int k = judge (at, am);   // after a miss the right tonic row is marked on the ROLL
+      if (k >= 1 && ! hi[at]) { hi[at] = true; hc[at] = col::data; tag[at] = "ANSWER"; } }
     static const bool black[12] { false, true, false, true, false, false, true, false, true, false, true, false };
     for (int row = 0; row < 12; ++row)
     {
         const int pc = 11 - row; const int y = rollGrid.getY() + row * rowH;
         g.setColour (black[pc] ? col::ring.darker (0.3f) : col::ring); g.fillRect (rollGrid.getX(), y, rollGrid.getWidth(), rowH - 1);
         const bool isAns = proc.ansTonic() == pc;
-        drawCaps (g, csn::pcName (pc, false), { r.getX(), y, 28, rowH }, isAns ? col::target : col::sub, juce::Justification::centredLeft, 10.0f);
+        if (hi[pc]) { g.setColour (hc[pc].withAlpha (0.14f)); g.fillRect (rollGrid.getX(), y, rollGrid.getWidth(), rowH - 1); }
+        drawCaps (g, csn::pcName (pc, false), { r.getX(), y, 28, rowH }, hi[pc] ? hc[pc] : (isAns ? col::target : col::sub), juce::Justification::centredLeft, 10.0f);
         for (int f = 0; f < F; ++f)
         {
             const float v = proc.analyzer.getRoll ((head + f) % F, pc);
-            if (v > 0.08f) { g.setColour (col::data.withAlpha (juce::jlimit (0.0f, 1.0f, v * v))); g.fillRect ((float) rollGrid.getX() + (float) f * cw, (float) y, cw + 0.6f, (float) rowH - 1.0f); }
+            if (v > 0.08f) { g.setColour ((hi[pc] ? hc[pc] : col::data).withAlpha (juce::jlimit (0.0f, 1.0f, v * v) * ((dimOthers && ! hi[pc]) ? 0.25f : 1.0f))); g.fillRect ((float) rollGrid.getX() + (float) f * cw, (float) y, cw + 0.6f, (float) rowH - 1.0f); }
         }
         if (isAns) { g.setColour (col::target); g.drawRect (rollGrid.getX(), y, rollGrid.getWidth(), rowH - 1, 1); }
+        if (hi[pc]) { g.setColour (hc[pc]); g.drawRect (rollGrid.getX(), y, rollGrid.getWidth(), rowH - 1, 2);
+                      g.setFont (caps (10.0f, 0.1f)); g.drawText (tag[pc], juce::Rectangle<int> (rollGrid.getRight() - 90, y, 84, rowH - 1), juce::Justification::centredRight, false); }
+        if (droneBand && hi[pc]) { g.setColour (col::target.withAlpha (0.55f)); g.fillRect (rollGrid.getX(), y + rowH / 2 - 3, rollGrid.getWidth(), 6); }
     }
     // totals (the accumulated pitch classes, 10 s memory)
     drawCaps (g, tr ("合計", "TOTAL"), { barsR.getX(), r.getY() + 14, barsR.getWidth(), 18 }, col::sub);
@@ -311,7 +395,7 @@ void KeyFinderView::paintRoll (juce::Graphics& g)
     {
         const int pc = 11 - row; const int y = barsR.getY() + row * rowH; const bool used = usedMask & (1u << pc);
         g.setColour (col::ring); g.fillRect (barsR.getX(), y, barsR.getWidth(), rowH - 1);
-        g.setColour (used ? col::data : col::selected); g.fillRect (barsR.getX(), y, (int) (barsR.getWidth() * hist[(size_t) pc]), rowH - 1);
+        g.setColour (hi[pc] ? hc[pc] : (used ? col::data : col::selected)); g.fillRect (barsR.getX(), y, (int) (barsR.getWidth() * hist[(size_t) pc]), rowH - 1);
     }
     // estimate
     auto e = estR;
@@ -322,20 +406,36 @@ void KeyFinderView::paintRoll (juce::Graphics& g)
     for (int i = 0; i < 3; ++i)
     {
         auto c = juce::Rectangle<int> (e.getX() + i * (cwid + 8), e.getY(), cwid, juce::jmin (74, e.getHeight()));
-        g.setColour (col::raised); g.fillRect (c);
-        if (i == 0 && ! hide && ! rank.empty()) { g.setColour (col::data); g.fillRect (c.withWidth (3)); }
-        g.setColour (hide ? col::sub : col::text); g.setFont (mono (i == 0 ? 20.0f : 15.0f, true));
+        const bool top = i == 0 && ! hide && ! rank.empty();   // the first candidate: solid fill, big type
+        g.setColour (top ? col::data : col::raised); g.fillRect (c);
+        g.setColour (hide ? col::sub : (top ? col::hotFg : col::text)); g.setFont (mono (i == 0 ? 24.0f : 14.0f, true));
         juce::String name = hide ? "???" : (rank.size() > (size_t) i ? keyText (rank[(size_t) i].t, rank[(size_t) i].minor) : juce::String ("-"));
         g.drawText (name, c.reduced (12, 6).withHeight (30), juce::Justification::centredLeft, false);
         if (! hide && rank.size() > (size_t) i)
         {
             const float sc = (float) juce::jlimit (0.0, 1.0, rank[(size_t) i].score);
-            g.setColour (col::ring); g.fillRect (c.getX() + 12, c.getBottom() - 22, c.getWidth() - 24, 6);
-            g.setColour (i == 0 ? col::data : col::sub); g.fillRect (c.getX() + 12, c.getBottom() - 22, (int) ((c.getWidth() - 24) * sc), 6);
-            g.setColour (col::sub); g.setFont (mono (11.0f)); g.drawText (juce::String (rank[(size_t) i].score, 2), c.reduced (12, 6).withHeight (18).withY (c.getY() + 32), juce::Justification::centredRight, false);
+            g.setColour (top ? col::hotFg.withAlpha (0.25f) : col::ring); g.fillRect (c.getX() + 12, c.getBottom() - 22, c.getWidth() - 24, 6);
+            g.setColour (top ? col::hotFg : col::sub); g.fillRect (c.getX() + 12, c.getBottom() - 22, (int) ((c.getWidth() - 24) * sc), 6);
+            g.setColour (top ? col::hotFg : col::sub); g.setFont (mono (11.0f)); g.drawText (juce::String (rank[(size_t) i].score, 2), c.reduced (12, 6).withHeight (18).withY (c.getY() + 32), juce::Justification::centredRight, false);
         }
     }
-    if (hide) drawLines (g, tr ("推定は CHECK のあとに表示されます。", "The estimate is shown after CHECK."), { e.getX(), e.getY() + 80, e.getWidth(), 20 }, sans (12.0f), col::sub, 1);
+    if (focusStep() == 3 && stepOpen (3) && sounding)
+    {   // step 4 (SCALE): every key that contains all the notes used, shown as chips (alphabetical order, so no ranking hint)
+        std::vector<std::pair<int, bool>> fit; for (auto& k : rank) if (k.outside == 0) fit.push_back ({ k.t, k.minor });
+        std::sort (fit.begin(), fit.end(), [] (auto& a, auto& b) { return a.second != b.second ? ! a.second : a.first < b.first; });
+        const int y0 = e.getY() + 78; drawCaps (g, tr ("該当するキー", "KEYS THAT FIT") + "  " + juce::String ((int) fit.size()), { e.getX(), y0, e.getWidth(), 16 }, col::data);
+        int x = e.getX(), y = y0 + 22; const int cwChip = 78, chH = 26;
+        for (auto& f : fit)
+        {
+            if (x + cwChip > e.getRight()) { x = e.getX(); y += chH + 6; }
+            const juce::Rectangle<int> c (x, y, cwChip, chH);
+            g.setColour (col::data.withAlpha (0.18f)); g.fillRect (c); g.setColour (col::data); g.drawRect (c, 1);
+            g.setColour (col::text); g.setFont (mono (13.0f, true));
+            g.drawText (juce::String (csn::pcName (f.first, csn::prefersFlat (f.first, f.second))) + (f.second ? " minor" : " major"), c, juce::Justification::centred, false);
+            x += cwChip + 6;
+        }
+    }
+    else if (hide) drawLines (g, tr ("推定は CHECK のあとに表示されます。", "The estimate is shown after CHECK."), { e.getX(), e.getY() + 80, e.getWidth(), 20 }, sans (12.0f), col::sub, 1);
     else if (! sounding) drawLines (g, tr ("音が入ると推定が出ます。", "The estimate appears when sound comes in."), { e.getX(), e.getY() + 80, e.getWidth(), 20 }, sans (12.0f), col::sub, 1);
 }
 
@@ -345,6 +445,17 @@ void KeyFinderView::paintHint (juce::Graphics& g)
     auto h = hintArea.reduced (16, 14);
     drawCaps (g, "HINT", h.withHeight (20), col::text, juce::Justification::centredLeft, 12.0f);
     drawCaps (g, juce::String (proc.hints()) + " / 6", h.withHeight (20), col::sub, juce::Justification::centredRight);
+    // mini keyboard
+    drawCaps (g, tr ("ミニ鍵盤（押すと音が出ます）", "MINI KEYBOARD (click to play)"), { kbArea.getX(), kbArea.getY() - 18, kbArea.getWidth(), 16 }, col::sub);
+    for (int pass = 0; pass < 2; ++pass)
+        for (int s = 0; s <= 12; ++s)
+        {
+            const bool blk = s == 1 || s == 3 || s == 6 || s == 8 || s == 10; if (blk != (pass == 1)) continue;
+            const auto r = kbKeyRect (s); const bool dn = kbDown == s;
+            g.setColour (dn ? col::target : (blk ? col::bg : col::text)); g.fillRect (r);
+            if (blk) { g.setColour (col::ring); g.drawRect (r, 1); }
+            else if (s == 0 || s == 12) { g.setColour (col::hotFg.withAlpha (0.6f)); g.setFont (caps (9.0f, 0.04f)); g.drawText ("C", r.withTrimmedBottom (3), juce::Justification::centredBottom, false); }
+        }
     const int foc = focusStep();
     for (int i = 0; i < 6; ++i)
     {

@@ -16,6 +16,6 @@ target_link_libraries(EngineTest PRIVATE juce::juce_audio_utils juce::juce_dsp j
 
 juce_add_console_app(ShotTest PRODUCT_NAME ShotTest)
 target_include_directories(ShotTest PRIVATE ${PLUG}/Source ${PLUG}/ThirdParty/jpk-lab-core/src)
-target_compile_definitions(ShotTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="CSN010KeyFinderTest" JucePlugin_Build_Standalone=0 JucePlugin_VersionString="0.1.0" JUCE_MODAL_LOOPS_PERMITTED=1)
+target_compile_definitions(ShotTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="CSN010KeyFinderTest" JucePlugin_Build_Standalone=0 JucePlugin_VersionString="0.1.9" JUCE_MODAL_LOOPS_PERMITTED=1)
 target_sources(ShotTest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shot_test.cpp ${PLUG}/Source/PluginProcessor.cpp ${PLUG}/Source/PluginEditor.cpp)
 target_link_libraries(ShotTest PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_gui_extra)
